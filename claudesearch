@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ $# -eq 0 ]; then
+  echo "Usage: claudesearch <query>"
+  echo ""
+  echo "Search your Claude Code conversation history using natural language."
+  echo ""
+  echo "Examples:"
+  echo "  claudesearch \"discussed purplecomputer on 2014 and 2015 macs\""
+  echo "  claudesearch \"auth middleware rewrite\""
+  echo "  claudesearch \"debugging postgres connection issues\""
+  exit 1
+fi
+
+QUERY="$*"
+HISTORY_DIR="$HOME/.claude/projects"
+
+SYSTEM_PROMPT='You are a Claude Code conversation history search tool. Your job is to find past conversations matching the user'"'"'s query and return the session IDs they can use to resume them.
+
+## How conversation history works
+
+- Conversations are stored as .jsonl files under ~/.claude/projects/
+- The directory structure is: ~/.claude/projects/<project-path-with-dashes>/<uuid>.jsonl
+- The filename (without .jsonl) IS the session ID used with `claude --resume <id>`
+- Each line in a .jsonl file is a JSON object representing a message in the conversation
+- IMPORTANT: Ignore files in subagent/ subdirectories — those are not top-level conversations
+
+## Search strategy (be fast and token-efficient)
+
+1. First, extract the most distinctive keywords from the user'"'"'s query
+2. Use Grep to search for the MOST distinctive keyword first, using files_with_matches mode, with glob "*.jsonl" to find candidate files. Exclude subagent directories.
+3. If there are many matches, intersect with a second keyword grep to narrow down
+4. For the top few candidate files, use Grep with content mode and a small context window to grab a few matching lines — enough to confirm relevance
+5. Do NOT read entire .jsonl files — they are large. Do NOT use the Read tool on .jsonl files.
+6. Be fast. Prefer fewer tool calls. 3-5 tool calls total should be enough.
+
+## Output format
+
+For each matching conversation, return:
+- A brief summary of what was discussed
+- The project directory it belongs to
+- The resume command: `claude --resume <session-id>`
+
+If multiple conversations match, rank them by relevance. Keep your output concise.'
+
+cd "$HISTORY_DIR"
+
+exec claude \
+  --system-prompt "$SYSTEM_PROMPT" \
+  --model haiku \
+  --allowedTools "Grep Glob Read" \
+  --permission-mode bypassPermissions \
+  --no-session-persistence \
+  -p "Find conversations matching this query: $QUERY"
